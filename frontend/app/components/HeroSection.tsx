@@ -39,47 +39,13 @@ export default function HeroSection() {
         <div className="grid lg:grid-cols-2 gap-16 items-center">
           {/* Left Content */}
           <div className={`space-y-8 transition-all duration-1000 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-10'}`}>
-            {/* Badge */}
-            <div className="inline-flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200 rounded-full text-blue-700 font-semibold text-sm animate-bounce-gentle">
-              <Star className="w-4 h-4 text-yellow-500 fill-current" />
-              <span>Revolutionary Face Recognition Technology</span>
-              <Zap className="w-4 h-4 text-blue-600" />
-            </div>
-
-            {/* Main Heading */}
+            {/* Simple Heading */}
             <div className="space-y-6">
               <h1 className="text-5xl sm:text-6xl lg:text-7xl font-black text-slate-900 leading-tight">
                 <span className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">
-                  Future of
-                </span>
-                <br />
-                <span className="relative">
-                  Attendance
-                  <div className="absolute -bottom-2 left-0 w-full h-1 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-full transform scale-x-0 animate-scale-x"></div>
+                  Attendance Management System
                 </span>
               </h1>
-              
-              <p className="text-xl sm:text-2xl text-slate-600 leading-relaxed max-w-2xl font-medium">
-                Transform your attendance management with cutting-edge AI technology. 
-                <span className="text-blue-600 font-semibold"> Secure</span>, 
-                <span className="text-emerald-600 font-semibold"> Fast</span>, and 
-                <span className="text-purple-600 font-semibold"> Reliable</span>.
-              </p>
-            </div>
-
-            {/* Dynamic Feature Display */}
-            <div className="bg-white/80 backdrop-blur-lg rounded-2xl p-6 border-2 border-slate-200 shadow-xl">
-              <div className="flex items-center gap-4">
-                <div className="p-3 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl">
-                  <CheckCircle className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                  <p className="text-slate-600 text-sm font-medium">Currently featuring:</p>
-                  <p className="text-2xl font-bold text-slate-800 transition-all duration-500">
-                    {features[currentFeature]}
-                  </p>
-                </div>
-              </div>
             </div>
 
             {/* CTAs */}

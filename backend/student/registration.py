@@ -5,30 +5,24 @@ import numpy as np
 from PIL import Image
 import io
 from deepface import DeepFace
-from mtcnn import MTCNN
-from pymongo import MongoClient
 from bson.objectid import ObjectId
 import logging
 
 student_registration_bp = Blueprint("student_registration", __name__)
-client = MongoClient("MONGODB_URI")
-db = client["DATABASE_NAME"]
-students_collection = db["students"]
-detector = MTCNN()
 logger = logging.getLogger(__name__)
 
 def read_image_from_bytes(b):
     img = Image.open(io.BytesIO(b)).convert('RGB')
     return np.array(img)
 
-def detect_faces_rgb(rgb_image):
+def detect_faces_rgb(rgb_image, detector):
     detections = detector.detect_faces(rgb_image)
     faces = []
     for d in detections:
-        if d['confidence'] > 0.9:
+        if d['confidence'] > 0.85:  # Lowered threshold for better detection
             x, y, w, h = d['box']
             x, y = max(0, x), max(0, y)
-            if w > 50 and h > 50:
+            if w > 40 and h > 40:  # Lowered minimum size
                 face_rgb = rgb_image[y:y+h, x:x+w]
                 faces.append({'box': (x, y, w, h), 'face': face_rgb, 'confidence': d['confidence']})
     return faces
@@ -48,6 +42,13 @@ def register_student():
     data = request.get_json()
     if not data:
         return jsonify({"success": False, "error": "Invalid JSON data"}), 400
+
+    # Get model manager and detector
+    model_manager = current_app.config.get("MODEL_MANAGER")
+    if not model_manager or not model_manager.is_ready():
+        return jsonify({"success": False, "error": "Face recognition models not initialized"}), 503
+    
+    detector = model_manager.get_detector()
 
     # Get logged-in user info from headers
     # Simplified: only validate fields and ensure uniqueness of studentId and email
@@ -77,12 +78,15 @@ def register_student():
             if img_b64.startswith("data:"):
                 img_b64 = img_b64.split(",", 1)[1]
             rgb = read_image_from_bytes(base64.b64decode(img_b64))
-        except Exception:
+        except Exception as e:
+            logger.error(f"Image decode error at index {idx}: {e}")
             return jsonify({"success": False, "error": f"Invalid image data at index {idx}"}), 400
 
-        faces = detect_faces_rgb(rgb)
-        if len(faces) != 1:
-            return jsonify({"success": False, "error": f"Ensure exactly one face in each image (failed at image {idx+1})"}), 400
+        faces = detect_faces_rgb(rgb, detector)
+        if len(faces) == 0:
+            return jsonify({"success": False, "error": f"No face detected in image {idx+1}. Please ensure face is clearly visible"}), 400
+        if len(faces) > 1:
+            return jsonify({"success": False, "error": f"Multiple faces detected in image {idx+1}. Please ensure only one person in frame"}), 400
 
         emb = extract_embedding(faces[0]['face'])
         if emb is None:

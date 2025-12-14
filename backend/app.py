@@ -60,8 +60,10 @@ attendance_collection = attendance_db["attendance_records"]
 # OPTIMIZED MODEL MANAGER CLASS
 class ModelManager:
     """
-    Singleton class to manage face recognition models
-    Ensures models are loaded only once and shared across all requests
+    Lazy / background model loader.
+    - Constructing the singleton is cheap and non-blocking.
+    - Models load in background thread.
+    - Exposes .is_ready() and .wait_until_ready(timeout) helpers.
     """
     _instance = None
     _lock = threading.Lock()
@@ -71,105 +73,146 @@ class ModelManager:
             with cls._lock:
                 if cls._instance is None:
                     cls._instance = super().__new__(cls)
-                    cls._instance._initialize_models()
+                    # set defaults quickly
+                    cls._instance.models_ready = False
+                    cls._instance._loading = False
+                    cls._instance.detector = None
+                    cls._instance.deepface_ready = False
+                    cls._instance._init_thread = None
         return cls._instance
 
-    def _initialize_models(self):
-        """Initialize all face recognition models with proper error handling"""
-        logger.info("🤖 Starting model initialization...")
-        start_time = time.time()
+    def start_background_initialization(self, force_restart=False):
+        """Start (or restart) the background initialization thread if not already running."""
+        if self._loading and not force_restart:
+            logger.info("ModelManager: initialization already in progress")
+            return
+        self._init_thread = threading.Thread(target=self._initialize_models_safe, daemon=True)
+        self._init_thread.start()
 
-        self.models_ready = False
-        self.detector = None
-        self.deepface_ready = False
-
+    def _initialize_models_safe(self):
+        """Wrapper to initialize models and catch exceptions (runs in background thread)."""
+        self._loading = True
         try:
-            # 1. Initialize MTCNN detector with optimized parameters
+            self._initialize_models()
+        except Exception as e:
+            logger.exception("ModelManager: background initialization failed: %s", e)
+            self.models_ready = False
+            self.deepface_ready = False
+        finally:
+            self._loading = False
+
+    def _initialize_models(self):
+        """Actual initialization (heavy). Run in background thread."""
+        logger.info("ModelManager: Starting model initialization in background thread...")
+        start_time = time.time()
+        # Reset flags
+        self.models_ready = False
+        self.deepface_ready = False
+        self.detector = None
+
+        # --- 1) Initialize MTCNN detector ---
+        try:
             from mtcnn import MTCNN
-            logger.info("Loading MTCNN detector...")
+            logger.info("ModelManager: Loading MTCNN detector...")
+            # Optionally tune detector parameters to trade accuracy for speed if needed
             self.detector = MTCNN()
-            logger.info("✅ MTCNN detector loaded successfully")
+            logger.info("ModelManager: MTCNN loaded")
+        except Exception as e:
+            logger.exception("ModelManager: failed to load MTCNN: %s", e)
+            raise
 
-            # 2. Preload DeepFace model properly
+        # --- 2) Initialize DeepFace model with minimal warmup ---
+        try:
+            # Import locally to avoid heavy import at module load time
             from deepface import DeepFace
-            logger.info("Warming up DeepFace Facenet512 model...")
+            logger.info("ModelManager: Loading DeepFace (Facenet512)...")
 
-            # Force model download and initialization with dummy prediction
+            # Perform a single, minimal warmup using enforce_detection=False
+            # Use a tiny grayscale image scaled to required size to avoid heavy memory copies
             dummy_img = np.zeros((160, 160, 3), dtype=np.uint8)
 
-            # This forces the model to be downloaded and cached
+            # Only call represent once - this forces model build/download
             _ = DeepFace.represent(
-                dummy_img, 
-                model_name='Facenet512', 
-                detector_backend='skip',
-                enforce_detection=False
-            )
-
-            # Additional warm-up with different image size
-            dummy_img_2 = np.ones((224, 224, 3), dtype=np.uint8) * 128
-            _ = DeepFace.represent(
-                dummy_img_2, 
-                model_name='Facenet512', 
+                dummy_img,
+                model_name='Facenet512',
                 detector_backend='skip',
                 enforce_detection=False
             )
 
             self.deepface_ready = True
-            logger.info("✅ DeepFace Facenet512 model warmed up successfully")
-
-            self.models_ready = True
-
-            initialization_time = time.time() - start_time
-            logger.info(f"🎉 All models initialized successfully in {initialization_time:.2f} seconds")
-
+            logger.info("ModelManager: DeepFace warmed up")
         except Exception as e:
-            logger.error(f"❌ Model initialization failed: {e}")
-            self.models_ready = False
-            raise e
+            logger.exception("ModelManager: failed to init DeepFace: %s", e)
+            # do not re-raise - background initialization should fail gracefully
+            self.deepface_ready = False
 
-    def get_detector(self):
-        """Get the MTCNN detector instance"""
-        if not self.models_ready:
-            raise RuntimeError("Models not properly initialized")
-        return self.detector
+        # Mark ready if both components are fine
+        self.models_ready = (self.detector is not None) and self.deepface_ready
+        elapsed = time.time() - start_time
+        logger.info("ModelManager: initialization finished (ready=%s) in %.2fs", self.models_ready, elapsed)
 
     def is_ready(self):
-        """Check if all models are ready"""
-        return self.models_ready and self.deepface_ready
+        """Return True only if models are fully loaded and warmed up."""
+        return bool(self.models_ready)
 
-    def health_check(self):
-        """Perform model health check"""
-        try:
-            if not self.models_ready:
+    def wait_until_ready(self, timeout=None):
+        """Blocking wait for initialization to finish (optional). Returns True if ready."""
+        t0 = time.time()
+        while True:
+            if self.is_ready():
+                return True
+            # if initialization thread finished but not ready -> return False
+            if self._init_thread and not self._init_thread.is_alive():
+                return self.is_ready()
+            if timeout is not None and (time.time() - t0) > timeout:
                 return False
+            time.sleep(0.2)
 
-            # Test MTCNN
-            test_img = np.random.randint(0, 255, (100, 100, 3), dtype=np.uint8)
-            _ = self.detector.detect_faces(test_img)
+    def get_detector(self):
+        """Return detector if ready else raise. Callers should guard by is_ready()."""
+        if not self.is_ready():
+            raise RuntimeError("Models not yet ready")
+        return self.detector
 
-            # Test DeepFace
-            from deepface import DeepFace
-            test_face = np.random.randint(0, 255, (160, 160, 3), dtype=np.uint8)
-            _ = DeepFace.represent(
-                test_face, 
-                model_name='Facenet512', 
-                detector_backend='skip',
-                enforce_detection=False
-            )
-
-            return True
-
-        except Exception as e:
-            logger.error(f"Model health check failed: {e}")
+    def health_check(self, light=True):
+        """
+        Light health check:
+         - If light=True: return basic flags without any heavy inference.
+         - If light=False: run a light inference (may be slow).
+        """
+        if not self._loading and not self.is_ready():
+            # not loading and not ready -> failed earlier
             return False
 
-# Initialize the model manager (singleton)
-logger.info("Initializing Model Manager...")
-model_manager = ModelManager()
+        if light:
+            # No heavy inference - rely on ready flags
+            return self.is_ready()
+        else:
+            # heavier check (optional)
+            try:
+                # quick detector call with a small random image
+                test_img = np.random.randint(0, 255, (80, 80, 3), dtype=np.uint8)
+                _ = self.detector.detect_faces(test_img)
+                from deepface import DeepFace
+                test_face = np.zeros((160, 160, 3), dtype=np.uint8)
+                _ = DeepFace.represent(test_face, model_name='Facenet512', detector_backend='skip', enforce_detection=False)
+                return True
+            except Exception as e:
+                logger.exception("ModelManager: health check failed: %s", e)
+                return False
 
 # Flask app
 app = Flask(__name__)
 CORS(app)
+
+# Initialize the model manager (singleton)
+logger.info("Initializing Model Manager...")
+# create the singleton (cheap)
+model_manager = ModelManager()
+# start loading models in background
+model_manager.start_background_initialization()
+# put into app.config so blueprints can access it
+app.config["MODEL_MANAGER"] = model_manager
 
 # Configure Flask app with database and model instances
 app.config["DB"] = db
@@ -179,23 +222,29 @@ app.config["ATTENDANCE_COLLECTION"] = attendance_collection
 
 # CRITICAL: Pass model manager to Flask config so blueprints can access it
 app.config["MODEL_MANAGER"] = model_manager
-app.config["MTCNN_DETECTOR"] = model_manager.get_detector()
 
 bcrypt = Bcrypt(app)
 
 # Health check endpoint
 @app.route('/health', methods=['GET'])
 def health_check():
-    """Health check endpoint to verify model status"""
-    model_status = model_manager.is_ready()
-    model_health = model_manager.health_check()
+    mm = app.config.get("MODEL_MANAGER")
+    if mm is None:
+        return {"status": "no-model-manager"}, 500
 
-    return {
-        "status": "healthy" if model_status and model_health else "unhealthy",
-        "models_ready": model_status,
-        "models_healthy": model_health,
-        "timestamp": time.time()
-    }
+    if mm.is_ready():
+        # do a light health check (non-heavy)
+        return {"status": "healthy", "models_ready": True, "models_healthy": True, "timestamp": time.time()}
+    else:
+        # either still loading or failed
+        loading = getattr(mm, "_loading", False)
+        return {
+            "status": "initializing" if loading else "unhealthy",
+            "models_ready": mm.is_ready(),
+            "loading": loading,
+            "timestamp": time.time()
+        }
+
 
 # Register blueprints
 app.register_blueprint(auth_bp)
@@ -228,10 +277,10 @@ for rule in app.url_map.iter_rules():
 if __name__ == "__main__":
     logger.info("🚀 Starting Flask server...")
 
-    # Final model verification before starting
+    # Start server - models will load in background
     if model_manager.is_ready():
         logger.info("🎯 All systems ready! Server starting on http://0.0.0.0:5000")
-        app.run(host="0.0.0.0", port=5000, debug=False)  # Set debug=False for production
     else:
-        logger.error("❌ Cannot start server - models not ready")
-        exit(1)
+        logger.info("⏳ Server starting while models load in background... Check /health for status")
+    
+    app.run(host="0.0.0.0", port=5000, debug=False)  # Set debug=False for production

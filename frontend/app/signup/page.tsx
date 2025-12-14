@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { API_ENDPOINTS } from "@/lib/api-config";
 import { 
   UserPlus, 
   Mail, 
@@ -20,7 +21,9 @@ export default function SignUpPage() {
     username: "",
     email: "",
     password: "",
-    userType: "student"
+    userType: "student",
+    employeeId: "",
+    department: ""
   });
   const [status, setStatus] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -35,7 +38,7 @@ export default function SignUpPage() {
     setStatus("Registering...");
 
     try {
-      const res = await fetch("http://127.0.0.1:5000/api/signup", {
+      const res = await fetch(API_ENDPOINTS.signup, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
@@ -113,7 +116,7 @@ export default function SignUpPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setFormData(prev => ({ ...prev, userType: "student" }))}
+                    onClick={() => setFormData(prev => ({ ...prev, userType: "student", employeeId: "", department: "" }))}
                     className={`p-3 rounded-xl border-2 transition-all duration-300 flex items-center justify-center gap-2 text-sm font-semibold hover:scale-105 ${
                       formData.userType === "student" 
                         ? "bg-blue-50 border-blue-300 text-blue-700 shadow-lg" 
@@ -194,6 +197,47 @@ export default function SignUpPage() {
                   />
                 </div>
               </div>
+
+              {/* Teacher-specific fields */}
+              {formData.userType === "teacher" && (
+                <>
+                  <div>
+                    <label className="block text-slate-700 text-sm font-semibold mb-2">
+                      Employee ID <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <User className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />
+                      <input
+                        name="employeeId"
+                        type="text"
+                        placeholder="Enter your employee ID"
+                        required
+                        value={formData.employeeId}
+                        onChange={handleChange}
+                        className="w-full bg-white border-2 border-slate-200 rounded-xl pl-12 pr-4 py-3 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 transition-all duration-300"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-700 text-sm font-semibold mb-2">
+                      Department <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <BookOpen className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />
+                      <input
+                        name="department"
+                        type="text"
+                        placeholder="e.g., Computer Science"
+                        required
+                        value={formData.department}
+                        onChange={handleChange}
+                        className="w-full bg-white border-2 border-slate-200 rounded-xl pl-12 pr-4 py-3 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 transition-all duration-300"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Sign Up Button */}
               <button

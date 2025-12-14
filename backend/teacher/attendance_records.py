@@ -14,6 +14,16 @@ import time
 
 logger = logging.getLogger(__name__)
 
+# Import email service
+try:
+    from utils.email_service import email_service
+except ImportError:
+    # Fallback if direct import fails
+    import sys
+    import os
+    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from utils.email_service import email_service
+
 # Attendance Blueprint with URL prefix
 attendance_session_bp = Blueprint(
     "attendance_session",
@@ -226,9 +236,12 @@ def create_session():
 
 @attendance_session_bp.route("/end_session", methods=["POST"])
 def end_session():
-    """Finalize an attendance session with enhanced logging"""
+    """Finalize an attendance session with enhanced logging and email notification"""
     data = request.get_json()
     session_id = data.get("session_id")
+    teacher_email = data.get("teacher_email")  # Optional teacher email
+    send_emails = data.get("send_emails", False)  # Flag to enable email sending
+    
     if not session_id:
         return jsonify({"error": "Missing session_id"}), 400
 
@@ -255,13 +268,18 @@ def end_session():
 
         all_students = list(students_col.find(student_filter)) if student_filter else []
         
-        # Mark absent students
+        # Mark absent students and collect email addresses
         absent_count = 0
+        students_with_emails = []
+        
         for s in all_students:
             sid = s.get("studentId") or s.get("student_id")
             sname = s.get("studentName") or s.get("student_name")
+            semail = s.get("email")
             
-            if sid not in present_students:
+            is_present = sid in present_students
+            
+            if not is_present:
                 # Update existing entry or create new absent entry
                 updated = collection.update_one(
                     {"_id": ObjectId(session_id), "students.student_id": sid},
@@ -277,11 +295,21 @@ def end_session():
                                 "student_id": sid, 
                                 "student_name": sname, 
                                 "present": False, 
-                                "marked_at": None
+                                "marked_at": None,
+                                "email": semail
                             }
                         }}
                     )
                 absent_count += 1
+            
+            # Collect student info for email
+            if semail:
+                students_with_emails.append({
+                    "student_id": sid,
+                    "student_name": sname,
+                    "email": semail,
+                    "present": is_present
+                })
 
         # Mark session as finalized
         collection.update_one(
@@ -291,17 +319,65 @@ def end_session():
 
         logger.info(f"Session finalized: {len(present_students)} present, {absent_count} absent")
 
+        # Send emails if requested
+        email_results = None
+        if send_emails:
+            # Get updated session document with all students
+            final_session_doc = collection.find_one({"_id": ObjectId(session_id)})
+            
+            # Prepare attendance data for email
+            attendance_data = {
+                "date": final_session_doc.get("date"),
+                "subject": final_session_doc.get("subject"),
+                "department": final_session_doc.get("department"),
+                "year": final_session_doc.get("year"),
+                "division": final_session_doc.get("division"),
+                "students": []
+            }
+            
+            # Add all students with their attendance status
+            for student_entry in final_session_doc.get("students", []):
+                # Find student email from all_students list
+                student_email = None
+                for s in all_students:
+                    if (s.get("studentId") == student_entry.get("student_id") or 
+                        s.get("student_id") == student_entry.get("student_id")):
+                        student_email = s.get("email")
+                        break
+                
+                attendance_data["students"].append({
+                    "student_id": student_entry.get("student_id"),
+                    "student_name": student_entry.get("student_name"),
+                    "present": student_entry.get("present", False),
+                    "marked_at": student_entry.get("marked_at"),
+                    "email": student_email
+                })
+            
+            # Send emails
+            try:
+                email_results = email_service.send_bulk_attendance_emails(
+                    teacher_email=teacher_email,
+                    student_emails=[s.get("email") for s in attendance_data["students"] if s.get("email")],
+                    attendance_data=attendance_data
+                )
+                logger.info(f"Emails sent - Teacher: {email_results['teacher']['sent']}, Students: {email_results['students']['sent']}/{len(students_with_emails)}")
+            except Exception as email_error:
+                logger.error(f"Error sending emails: {email_error}")
+                email_results = {"error": str(email_error)}
+
         return jsonify({
             "success": True,
             "statistics": {
                 "present_count": len(present_students),
                 "absent_count": absent_count,
                 "total_students": len(all_students)
-            }
+            },
+            "email_results": email_results
         })
 
     except Exception as e:
         logger.error(f"Error ending session: {e}")
+        return jsonify({"error": str(e)}), 500
         return jsonify({"success": False, "error": str(e)}), 500
 
 @attendance_session_bp.route("/real-mark", methods=["POST"])

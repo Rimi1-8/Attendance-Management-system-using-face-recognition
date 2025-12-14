@@ -1,7 +1,39 @@
-TrainingImage/
-TrainingImageLabel/
+# Data folders - keep structure but ignore user content
+data/Attendance/*.csv
+data/TrainingImage/*/
+data/TrainingImageLabel/*.yml
+data/TrainingImageLabel/*.yml.bak.*
+data/StudentDetails/*.csv.bak.*
+
+# IDE & Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS Files
+.DS_Store
+Thumbs.db
+bash.exe.stackdump
+
+# Frontend / Node.js
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.env.local
+frontend/.env.development.local
+
+# Backend environment
+backend/.env
+backend/__pycache__/
+backend/auth/__pycache__/
+backend/student/__pycache__/
+backend/teacher/__pycache__/
+backend/utils/__pycache__/
+
 # Byte-compiled / optimized / DLL files
-__pycache__/*
+__pycache__/
 *.py[cod]
 *$py.class
 
